@@ -350,37 +350,38 @@ proc skippedBodyEnd(raw, tagName: string, bodyStart: int): int =
   let closeTagEnd = raw.findChar('>', closeTagPos)
   if closeTagEnd >= 0: closeTagEnd + 1 else: raw.len
 
-proc skipMarkup(raw: string, pos: var int, stripped: var string): bool =
-  ## Moves `pos` past the tag or comment that starts there ('<'), a <script> / <style> with its body; a '<' that starts
-  ## none is text. False: nothing is left to do, the rest of `raw` was dropped or taken as text.
-  if raw.continuesWith("<!--", pos):
-    let commentEnd = raw.find("-->", pos + 4)
-    if commentEnd < 0: return false # unterminated comment: drop the rest rather than guess
-    pos = commentEnd + 3
-    return true
-
-  let isClosing = pos + 1 < raw.len and raw[pos+1] == '/'
-  let nameStart = if isClosing: pos + 2 else: pos + 1
-  let nameEnd = tagNameEnd(raw, nameStart)
-  if nameEnd == nameStart and not (pos + 1 < raw.len and raw[pos+1] in {'!', '?'}):
-    # "a < b": no tag name follows, so this is text, not markup
-    stripped.add('<')
-    inc pos
-    return true
+proc skipTag(raw: string, pos: var int, stripped: var string, nameStart, nameEnd: int, isClosing: bool): bool =
+  ## skipMarkup for a tag: the name stands at nameStart ..< nameEnd.
   let tagClosePos = raw.findChar('>', pos + 1)
   if tagClosePos < 0:
     # No closing '>' anywhere ahead -- treat the rest as literal text.
     stripped.add(raw[pos .. ^1])
     return false
-
   let skippedTagName = if isClosing: "" else: raw.tagNameIn(nameStart, nameEnd, SkippedBodyTags, SkippedBodyKeys)
   if skippedTagName.len > 0:
     pos = raw.skippedBodyEnd(skippedTagName, tagClosePos + 1)
     return pos >= 0 # unterminated <script>/<style>: drop the rest
-
   if raw.isBlockTag(nameStart, nameEnd): stripped.add(' ')
   pos = tagClosePos + 1
   true
+
+proc skipMarkup(raw: string, pos: var int, stripped: var string): bool =
+  ## Moves `pos` past the tag or comment that starts there ('<'), a <script> / <style> with its body; a '<' that starts
+  ## none is text. False: nothing is left to do, the rest of `raw` was dropped or taken as text.
+  let isClosing = pos + 1 < raw.len and raw[pos+1] == '/'
+  let nameStart = if isClosing: pos + 2 else: pos + 1
+  let nameEnd = tagNameEnd(raw, nameStart)
+  if raw.continuesWith("<!--", pos):
+    let commentEnd = raw.find("-->", pos + 4)
+    result = commentEnd >= 0   # unterminated comment: drop the rest rather than guess
+    if result: pos = commentEnd + 3
+  elif nameEnd == nameStart and not (pos + 1 < raw.len and raw[pos+1] in {'!', '?'}):
+    # "a < b": no tag name follows, so this is text, not markup
+    stripped.add('<')
+    inc pos
+    result = true
+  else:
+    result = raw.skipTag(pos, stripped, nameStart, nameEnd, isClosing)
 
 proc takeText(raw: string, pos: var int, stripped: var string, stopAt: int): bool =
   ## Text up to the next '<' goes over in one piece. False: only its head did, `stopAt` is reached.

@@ -25,21 +25,14 @@ proc pickerClose*() =
   pickerNote = ""
   pickerSel = 0
   pickerGo = false
-  if pickerStories.len > 0:   # as the menu: a running search keeps its state
-    pickerStories.setLen(0)
-    return
-  if pickerDel:   # as the menu: a running search keeps its state
-    pickerDel = false
-    return
-  if pickerMenu.len > 0:   # a search started by :add may still be running: its state stays
-    pickerMenu.setLen(0)
-    return
-  if pickerFill.len > 0:   # Esc on a name choice: back to the command line as it was
-    pickerFill = ""
-    return
-  seekReplace = ""   # Esc: nothing chosen, nothing replaced
-  when defined(windows):
-    if seekFromStats: seekFromStats = false   # Esc: nothing chosen, no notice
+  if pickerStories.len > 0: pickerStories.setLen(0)   # as the menu: a running search keeps its state
+  elif pickerDel: pickerDel = false
+  elif pickerMenu.len > 0: pickerMenu.setLen(0)   # a search started by :add may still be running: its state stays
+  elif pickerFill.len > 0: pickerFill = ""   # Esc on a name choice: back to the command line as it was
+  else:
+    seekReplace = ""   # Esc: nothing chosen, nothing replaced
+    when defined(windows):
+      if seekFromStats: seekFromStats = false   # Esc: nothing chosen, no notice
 
 proc openNamePicker*(line: string): bool =
   ## Tab: the typed feed / folder name fits several, so they are offered in the picker; false if it fits one or none.
@@ -60,36 +53,29 @@ proc pickerChoose*() =
   ## the found feed.
   ## Input:  none (picker, pickerSel and what the picker is open for)
   ## Output: the picker closed and the action done
+  if pickerSel notin 0 ..< picker.len: return
   if pickerMenu.len > 0:
     let action = pickerMenu[pickerSel]
     pickerClose()
     invalidate()   # before the action: a dialog it opens may block
     action()
-    return
-  if pickerStories.len > 0:   # new alert stories: go to the chosen one
+  elif pickerStories.len > 0:   # new alert stories: go to the chosen one
     let id = pickerStories[pickerSel]
     pickerClose()
     goAlertStory(id)
-    return
-  if pickerGo:   # :stale: go to the chosen feed
-    if pickerSel in 0 ..< picker.len:
-      let (url, title) = (picker[pickerSel].url, picker[pickerSel].title)
-      pickerClose()
-      goFeedUrl(url, title)
-    return
-  if pickerDel:   # :del, right-click Delete feed: the question follows in a menu
-    if pickerSel in 0 ..< picker.len:
-      let url = picker[pickerSel].url
-      pickerClose()
-      deleteFeedUrl(url)
-    return
-  if pickerFill.len > 0:   # a name choice: it takes the typed name's place, the command line stays open
-    if pickerSel in 0 ..< picker.len:
-      commandText = pickerFill & picker[pickerSel].title & " "
-      mode = mCmd
-      pickerClose()
-    return
-  if pickerSel in 0 ..< picker.len:
+  elif pickerGo:   # :stale: go to the chosen feed
+    let (url, title) = (picker[pickerSel].url, picker[pickerSel].title)
+    pickerClose()
+    goFeedUrl(url, title)
+  elif pickerDel:   # :del, right-click Delete feed: the question follows in a menu
+    let url = picker[pickerSel].url
+    pickerClose()
+    deleteFeedUrl(url)
+  elif pickerFill.len > 0:   # a name choice: it takes the typed name's place, the command line stays open
+    commandText = pickerFill & picker[pickerSel].title & " "
+    mode = mCmd
+    pickerClose()
+  else:
     let feed = picker[pickerSel]
     let fromStats = when defined(windows): seekFromStats else: false
     let failed = seekReplace

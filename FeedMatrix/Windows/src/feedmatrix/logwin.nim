@@ -68,24 +68,16 @@ proc logProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
   of WM_SIZE:
     discard MoveWindow(boxEdit, 0, 0, int32(LOWORD(lParam)), BoxHeight, TRUE)
     discard MoveWindow(logEdit, 0, BoxHeight, int32(LOWORD(lParam)), int32(HIWORD(lParam)) - BoxHeight, TRUE)
-    return 0
   of WM_COMMAND:
     if HIWORD(wParam) == EN_CHANGE and lParam == boxEdit: show()
-    return 0
-  of WM_SETFOCUS:
-    discard SetFocus(boxEdit)
-    return 0
-  of WM_TIMER:
-    linkRequestLog(lastLine)
-    return 0
+  of WM_SETFOCUS: discard SetFocus(boxEdit)
+  of WM_TIMER: linkRequestLog(lastLine)
   of WM_DESTROY:
     discard KillTimer(windowHandle, PollTimer)
     logWnd = 0
     logEdit = 0
     boxEdit = 0
-    return 0
-  else: discard
-  DefWindowProcW(windowHandle, message, wParam, lParam)
+  else: result = DefWindowProcW(windowHandle, message, wParam, lParam)
 
 proc logDialogMessage*(msg: var MSG): bool =
   ## Keys of the open log window: Tab / Shift-Tab switch between the filter box and the log (the multi-line edit

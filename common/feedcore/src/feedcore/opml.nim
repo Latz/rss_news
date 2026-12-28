@@ -12,18 +12,18 @@ type
 proc entityText(name: string): string =
   ## What the entity `name` (without '&' and ';') stands for, "" if unknown.
   case name
-  of "amp": return "&"
-  of "lt": return "<"
-  of "gt": return ">"
-  of "quot": return "\""
-  of "apos": return "'"
-  else: discard
-  var code = -1
-  try:
-    if name.startsWith("#x") or name.startsWith("#X"): code = parseHexInt(name[2 .. ^1])
-    elif name.startsWith("#"): code = parseInt(name[1 .. ^1])
-  except ValueError: discard
-  if code in 1 .. 0x10FFFF: result = Rune(code).toUTF8
+  of "amp": result = "&"
+  of "lt": result = "<"
+  of "gt": result = ">"
+  of "quot": result = "\""
+  of "apos": result = "'"
+  else:
+    var code = -1
+    try:
+      if name.startsWith("#x") or name.startsWith("#X"): code = parseHexInt(name[2 .. ^1])
+      elif name.startsWith("#"): code = parseInt(name[1 .. ^1])
+    except ValueError: discard
+    if code in 1 .. 0x10FFFF: result = Rune(code).toUTF8
 
 proc decodeEntities(text: string): string =
   if '&' notin text: return text

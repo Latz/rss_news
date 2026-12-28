@@ -127,15 +127,14 @@ proc linkAt*(row, col: int): int =
   if row notin 0 ..< readWrapped.len or readWrapped[row].key.len > 0 or col < 0: return 0
   var lineText = readWrapped[row].text
   var (position, depth) = openLinksAt(lineText, col)
-  if depth == 0: return 0
   var line = row
-  while true:   # to the end of the link
+  while depth > 0:   # to the end of the link
     let endMark = lineText.linkEnd(position, depth)
     if endMark >= 0: return lineText.numberAfter(endMark)
     inc line
-    if line >= readWrapped.len or readWrapped[line].key.len > 0: return 0
+    # past the text, at a header line or a blank one: the link was cut off
+    if line >= readWrapped.len or readWrapped[line].key.len > 0 or readWrapped[line].text.len == 0: break
     lineText = readWrapped[line].text
-    if lineText.len == 0: return 0   # a blank line: the link was cut off
     position = 0
     while position < lineText.len and (lineText[position] in StyleMarks or lineText[position] == ' '): inc position
 

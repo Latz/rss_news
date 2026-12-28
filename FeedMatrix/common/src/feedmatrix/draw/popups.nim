@@ -43,6 +43,25 @@ proc pickerHint(): string =
   elif pickerDel: tr("j/k choose   Enter or click delete (asks first)   Esc cancel")
   else: tr("j/k choose   Enter or click add   Esc cancel")
 
+proc pickerEntry(x, rowY, boxWidth: float32, pickerIndex, cols: int) =
+  ## One entry of the picker, highlighted when chosen.
+  ## Input:  x, rowY, boxWidth: the row's place; pickerIndex: the entry; cols: characters of the box
+  ## Output: the row drawn
+  let feed = picker[pickerIndex]
+  let chosen = pickerIndex == pickerSel
+  if chosen:
+    fillRect(x, rowY, boxWidth, rh, colorSelected)
+    fillRect(x, rowY, 3, rh, colorAccent)
+  if pickerFill.len > 0 or pickerMenu.len > 0:   # a name or a menu entry: the title alone
+    text(x + cw, rowY, feed.title.fit(cols - 2), colorBright, chosen)
+    return
+  let name = (if feed.title.len > 0: feed.title elif feed.linkTitle.len > 0: feed.linkTitle else: tr("(no title)"))
+  let nameCols = min(36, cols div 3)
+  let kindCols = if pickerDel: min(20, cols div 4) else: 4   # a folder name needs more room
+  text(x + cw, rowY, name.fit(nameCols), colorBright, chosen)
+  text(x + cw * float32(nameCols + 2), rowY, if pickerDel: feed.kind.fit(kindCols) else: feed.kind, colorDim)
+  text(x + cw * float32(nameCols + kindCols + 3), rowY, feed.url.fit(max(4, cols - nameCols - kindCols - 4)), colorText)
+
 proc drawPicker*(width, height: float32) =
   ## :add found several feeds: one line each (feed title, kind, address), the chosen one highlighted.
   ## Also the name choice of Tab, :stale, :del (feed title, folder, address), the new alert stories (feed title, headline) and a feed's right-click menu.
@@ -58,28 +77,13 @@ proc drawPicker*(width, height: float32) =
   if pickerMenu.len > 0: (x, y, boxWidth, boxHeight, cols) = menuBox(width, height)
   fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
   fillRect(x, y, boxWidth, boxHeight, colorBar)
-  let naming = pickerFill.len > 0   # Tab: which of the names fitting the typed one
   text(x + cw, y, pickerTitle().fit(cols - 2), colorAccent, true)
   if pickerMenu.len > 0 and pickerNote.len > 0:
     y += rh   # the rows below start one line lower
     text(x + cw, y, pickerNote.fit(cols - 2), colorDim)
   (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (x, y + rh * 1.5, boxWidth, top, rows)
   for visibleRow in 0 ..< rows:
-    let pickerIndex = top + visibleRow
-    let feed = picker[pickerIndex]
-    let rowY = y + rh * (float32(visibleRow) + 1.5)
-    if pickerIndex == pickerSel:
-      fillRect(x, rowY, boxWidth, rh, colorSelected)
-      fillRect(x, rowY, 3, rh, colorAccent)
-    if naming or pickerMenu.len > 0:
-      text(x + cw, rowY, feed.title.fit(cols - 2), colorBright, pickerIndex == pickerSel)
-      continue
-    let name = (if feed.title.len > 0: feed.title elif feed.linkTitle.len > 0: feed.linkTitle else: tr("(no title)"))
-    let nameCols = min(36, cols div 3)
-    let kindCols = if pickerDel: min(20, cols div 4) else: 4   # a folder name needs more room
-    text(x + cw, rowY, name.fit(nameCols), colorBright, pickerIndex == pickerSel)
-    text(x + cw * float32(nameCols + 2), rowY, if pickerDel: feed.kind.fit(kindCols) else: feed.kind, colorDim)
-    text(x + cw * float32(nameCols + kindCols + 3), rowY, feed.url.fit(max(4, cols - nameCols - kindCols - 4)), colorText)
+    pickerEntry(x, y + rh * (float32(visibleRow) + 1.5), boxWidth, top + visibleRow, cols)
   if pickerMenu.len > 0: return   # no key hint: it would set the menu's width
   text(x + cw, y + rh * (float32(rows) + 2.5), pickerHint(), colorDim)
 

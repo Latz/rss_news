@@ -212,13 +212,11 @@ proc skipProlog(document: string, pos: var int): bool =
   while true:
     skipWhitespace(document, pos)
     if charAtOrNul(document, pos) != '<': return false
-    case charAtOrNul(document, pos + 1)
-    of '?':
-      if not skipInstruction(document, pos): return false
-    of '!':
-      if not skipPrologDeclaration(document, pos): return false
-    of '/': return false
-    else: return true
+    let next = charAtOrNul(document, pos + 1)
+    if next notin {'?', '!', '/'}: return true
+    let skipped = if next == '?': skipInstruction(document, pos)
+                  else: next == '!' and skipPrologDeclaration(document, pos)
+    if not skipped: return false
 
 proc parseAttribute(document: string, pos: var int, attributes: StringTableRef): bool =
   ## name = "value" and the white space behind it
@@ -232,10 +230,10 @@ proc parseAttribute(document: string, pos: var int, attributes: StringTableRef):
   if quoteChar notin {'"', '\''}: return false
   inc pos
   var attributeValue = ""
-  if not parseAttrValue(document, pos, quoteChar, attributeValue): return false
-  attributes[attributeName] = attributeValue
-  skipWhitespace(document, pos)
-  true
+  result = parseAttrValue(document, pos, quoteChar, attributeValue)
+  if result:
+    attributes[attributeName] = attributeValue
+    skipWhitespace(document, pos)
 
 proc parseStartTag(document: string, pos: var int, element: var XmlNode, isEmptyElement: var bool): bool =
   ## pos just behind the '<'; false when the tag is not plain well-formed markup

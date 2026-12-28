@@ -87,15 +87,14 @@ proc transcodeToUtf8*(raw: string, charset: string): string =
   ## know, and the original bytes if a conversion fails.
   let normalizedCharset = charset.strip().toLowerAscii()
   if normalizedCharset.len == 0 or normalizedCharset in ["utf-8", "utf8"]:
-    return if charsetFromBom(raw) == "utf-8": raw[3 .. ^1] else: raw
-  if raw.len == 0:
-    return raw
-  if normalizedCharset in ["utf-16", "utf-16le", "utf-16be"]:
-    return transcodeUtf16(raw, normalizedCharset)
-  if not isConvertibleCharset(normalizedCharset):
-    return raw
-  try:
-    let converted = convert(raw, "UTF-8", normalizedCharset)
-    if converted.len == 0: raw else: converted
-  except CatchableError:
-    raw
+    result = if charsetFromBom(raw) == "utf-8": raw[3 .. ^1] else: raw
+  elif raw.len > 0 and normalizedCharset in ["utf-16", "utf-16le", "utf-16be"]:
+    result = transcodeUtf16(raw, normalizedCharset)
+  elif raw.len == 0 or not isConvertibleCharset(normalizedCharset):
+    result = raw
+  else:
+    try:
+      let converted = convert(raw, "UTF-8", normalizedCharset)
+      result = if converted.len == 0: raw else: converted
+    except CatchableError:
+      result = raw

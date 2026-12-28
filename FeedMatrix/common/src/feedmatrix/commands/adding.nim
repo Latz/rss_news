@@ -56,6 +56,19 @@ proc addCheckedFeed*(url, title: string) =
   if linkBuiltinActive(): startRefreshNow()
   statusMessage = tr("feed added: $1", [rows[0].name])
 
+proc seekFeeds(url: string, args: seq[string]) =
+  ## Starts the search for the feeds at an address.
+  ## Input:  url: the cleaned address; args: of :add, the folder's words after the address
+  ## Output: a search started (seek... variables, SeekTimer), or statusMessage saying why not
+  seekFolder = if args.len > 1: args[1 .. ^1].join(" ") else: ""
+  seekInto = selectedFolder()
+  let mode = if blindSearch == "fast": smFast elif blindSearch == "full": smFull else: smStandard
+  if not startSeek(url, SeekOptions(userAgent: "feedmatrix/0.1", blind: blindSearch != "off", mode: mode), wakeContext, int(hwnd)):
+    statusMessage = tr("still looking for feeds on the last site")
+  else:
+    seekSite = url
+    setTimer(SeekTimer, 100)
+
 proc addFeedCmd*(args: seq[string]) =
   ## A feed address is added as it is; for a web page the site's feeds are looked for in the background (collectSeek).
   ## Input:  args: the address, then the words of a folder's name (optional)
@@ -68,17 +81,8 @@ proc addFeedCmd*(args: seq[string]) =
     statusMessage = tr("not a valid http(s) address")
     return
   let already = subscribed(rows[0].url)
-  if already.len > 0:
-    statusMessage = tr("already subscribed: $1", [already])
-    return
-  seekFolder = if args.len > 1: args[1 .. ^1].join(" ") else: ""
-  seekInto = selectedFolder()
-  let mode = if blindSearch == "fast": smFast elif blindSearch == "full": smFull else: smStandard
-  if not startSeek(rows[0].url, SeekOptions(userAgent: "feedmatrix/0.1", blind: blindSearch != "off", mode: mode), wakeContext, int(hwnd)):
-    statusMessage = tr("still looking for feeds on the last site")
-    return
-  seekSite = rows[0].url
-  setTimer(SeekTimer, 100)
+  if already.len > 0: statusMessage = tr("already subscribed: $1", [already])
+  else: seekFeeds(rows[0].url, args)
 
 var seekReplace* = ""   # the failed feed whose stats window started the search: the found feed takes its address
 

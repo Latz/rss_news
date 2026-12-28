@@ -74,12 +74,17 @@ proc markedStories*(): Slice[int] =
         return min(index, selectedStoryIndex) .. max(index, selectedStoryIndex)
   1 .. 0
 
+proc storyOrder(): StoryOrder =
+  ## The order the database sorts in: by age it does, so that a longer list only grows at its end.
+  ## Input:  none (sortCol, sortRev)
+  ## Output: see StoryOrder
+  if sortCol != scAge: soDefault elif sortRev: soOldest else: soNewest
+
 proc storiesOf(row: NavRow, searching: bool): seq[StoryRow] =
   ## The stories of the source, or those the search finds, without the :mute words.
   ## Input:  row: the row of SOURCES; searching: true = the search in `query` counts, not the row
   ## Output: moreStories; the stories, at most viewLimit, in the order of the query: newest first (or by age, as sorted), a search by best match, READ LATER by when they were put there
-  # by age the database sorts, so that a longer list only grows at its end
-  let order = if sortCol != scAge: soDefault elif sortRev: soOldest else: soNewest
+  let order = storyOrder()
   if searching: result = database.storiesByIds(database.searchStories(splitSearch(query).words, viewLimit))
   elif row.kind == nkFeatured:
     let ids = featuredIds()

@@ -112,6 +112,7 @@ proc handleMessage*(bridge: Bridge, hwnd: pointer, msg: uint32, wParam: uint64, 
   ## Feeds a window message to ImGui; true if ImGui consumed it.
   br_wndproc(pointer(bridge), hwnd, msg, wParam, lParam) != 0
 
+# nimqc:ignore(param-count) reason="mirrors br_set_style of the C++ bridge"
 proc setStyle*(bridge: Bridge, background, text, muted, accent, hot: int, dark: bool, tintAlpha: float32) =
   br_set_style(pointer(bridge), background.cint, text.cint, muted.cint, accent.cint, hot.cint, cint(dark), tintAlpha)
 

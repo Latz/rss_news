@@ -94,4 +94,4 @@ proc drawNav*(x, panelTop, fullWidth, height: float32) =
       fillRect(x, y, 2, rh, colorAccent)
     if belowGroup(navIndex): hline(x + cw, y, width - cw * 2, colorLine)
     navRow(x, y, width, nav[navIndex])
-  scrollbar(x + fullWidth, panelTop + rh, layoutNavRows.float32 * rh, layoutNavRows, nav.len, firstVisibleNavIndex, always = true)   # on top of the selection bar
+  scrollbar(x + fullWidth, panelTop + rh, layoutNavRows.float32 * rh, layoutNavRows, nav.len, firstVisibleNavIndex, barAlways)   # on top of the selection bar

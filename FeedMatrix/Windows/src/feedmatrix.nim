@@ -163,41 +163,30 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
   let mouse = mouseMessage(windowHandle, message, wParam, lParam)
   if mouse.handled: return mouse.returnValue
   if keyboardMessage(message, wParam, lParam): return 0
-  case message
+  case message   # a handled message answers 0, result's default
   of WM_PAINT:
     var paintStruct: PAINTSTRUCT
     BeginPaint(windowHandle, addr paintStruct)
     appRender()
     EndPaint(windowHandle, addr paintStruct)
-    return 0
-  of WM_ERASEBKGND: return 1
+  of WM_ERASEBKGND: result = 1
   of WM_SIZE:
     gfxResize(uint32(lParam and 0xFFFF), uint32((lParam shr 16) and 0xFFFF))
     invalidate()
-    return 0
-  of WM_TIMER:
-    appTimer(wParam.int)
-    return 0
-  of WM_FILECHANGED:
-    appFilesChanged()
-    return 0
-  of WM_ALERTICON:
-    alertIconClicked(lParam)
-    return 0
+  of WM_TIMER: appTimer(wParam.int)
+  of WM_FILECHANGED: appFilesChanged()
+  of WM_ALERTICON: alertIconClicked(lParam)
   of WM_DPICHANGED:
     appSetDpi(float32(wParam and 0xFFFF) / 96)
     # nimqc:ignore(sink/cast) reason="WM_DPICHANGED passes a RECT pointer in lParam"
     let rect = cast[ptr RECT](lParam)
     SetWindowPos(windowHandle, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER or SWP_NOACTIVATE)
     invalidate()
-    return 0
   of WM_DESTROY:
     removeAlertIcon()
     appShutdown()
     PostQuitMessage(0)
-    return 0
-  else: discard
-  DefWindowProc(windowHandle, message, wParam, lParam)
+  else: result = DefWindowProc(windowHandle, message, wParam, lParam)
 
 proc createMainWindow(): HWND =
   ## Registers the window class and creates the (still hidden) main window.

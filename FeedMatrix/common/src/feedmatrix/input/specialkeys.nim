@@ -125,6 +125,29 @@ proc keyInUndoWindow(key: Key): bool =
   invalidate()
   true
 
+proc keyInInputLine(key: Key): bool =
+  ## A special key while / or : is typed: Up / Down recall what was entered before.
+  ## Input:  key: the key
+  ## Output: true: the key is done
+  result = key in {kUp, kDown}
+  if result:
+    historyKey(if key == kUp: -1 else: 1)
+    invalidate()
+
+proc keyInPanes(key: Key, letter: char): bool =
+  ## A special key or Ctrl + letter while nothing is open; after `:del` asked it keeps the feed.
+  ## Input:  key: the key; letter: the letter for kLetter
+  ## Output: true: the key is done
+  if key == kLetter and not ctrlDown(): return false   # plain letters come as characters (counts stay pending)
+  if deleting.kind != nkAll:                           # :del asked: Esc, Enter, arrows ... keep the feed
+    confirmDelete(false)
+    result = true
+  else:
+    let repeatCount = max(1, pending.count)
+    pending = Pending()
+    result = (if key == kLetter: ctrlLetter(letter, repeatCount) else: specialKey(key, repeatCount))
+  if result: invalidate()
+
 proc onKeyDown*(key: Key, letter: char): bool =
   ## A special key or Ctrl + letter was pressed; what is open (help, picker, undo list, input line, delete question) gets
   ## it first.
@@ -134,20 +157,8 @@ proc onKeyDown*(key: Key, letter: char): bool =
   if showHelp:
     showHelp = false
     invalidate()
-    return true
-  if picker.len > 0: return keyInPicker(key)
-  if undoOpen: return keyInUndoWindow(key)
-  if mode != mNormal:
-    if key notin {kUp, kDown}: return false
-    historyKey(if key == kUp: -1 else: 1)
-    invalidate()
-    return true
-  if key == kLetter and not ctrlDown(): return false   # plain letters come as characters (counts stay pending)
-  if deleting.kind != nkAll:                           # :del asked: Esc, Enter, arrows ... keep the feed
-    confirmDelete(false)
-    invalidate()
-    return true
-  let repeatCount = max(1, pending.count)
-  pending = Pending()
-  result = (if key == kLetter: ctrlLetter(letter, repeatCount) else: specialKey(key, repeatCount))
-  if result: invalidate()
+    result = true
+  elif picker.len > 0: result = keyInPicker(key)
+  elif undoOpen: result = keyInUndoWindow(key)
+  elif mode != mNormal: result = keyInInputLine(key)
+  else: result = keyInPanes(key, letter)

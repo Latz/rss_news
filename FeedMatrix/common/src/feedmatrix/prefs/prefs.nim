@@ -86,27 +86,36 @@ proc take(root: JsonNode, key: string, value: var string, choices: openArray[str
   ## Output: value; unchanged when the key is missing, wrongly typed or not one of them
   if root.isKind(key, {JString}) and root[key].getStr in choices: value = root[key].getStr
 
+iterator entries(root: JsonNode, key: string): JsonNode =
+  ## The entries of a list.
+  ## Input:  root: the object; key: the key
+  ## Output: each entry; none when the key is missing or no list
+  if root.isKind(key, {JArray}):
+    for entry in root[key]: yield entry
+
+proc takeSearches(root: JsonNode, prefs: var Prefs) =
+  ## Reads the saved searches; those without name or words are left out.
+  ## Input:  root: the object
+  ## Output: prefs.searches, each with an id of its own
+  var highest = 0'i64
+  for n in root.entries("searches"):
+    var search = SavedSearch(id: n{"id"}.getBiggestInt, name: n{"name"}.getStr.strip(), words: n{"words"}.getStr.strip())
+    if search.name.len == 0 or search.words.len == 0: continue
+    if search.id <= highest: search.id = highest + 1   # added by hand: no id, or one already used
+    highest = search.id
+    prefs.searches.add search
+
 proc takeLists(root: JsonNode, prefs: var Prefs) =
   ## Reads the lists: closed folders, muted words, feeds with an alert, saved searches; broken entries are left out.
   ## Input:  root: the object
   ## Output: prefs.collapsed, prefs.muted, prefs.alerts, prefs.searches (each with an id of its own)
-  if root.isKind("collapsed", {JArray}):
-    for n in root["collapsed"]:
-      if n.kind == JInt: prefs.collapsed.add n.getBiggestInt
-  if root.isKind("muted", {JArray}):
-    for n in root["muted"]:
-      if n.kind == JString and n.getStr.len > 0: prefs.muted.add n.getStr
-  if root.isKind("alerts", {JArray}):
-    for n in root["alerts"]:
-      if n.kind == JString: prefs.alerts.add n.getStr
-  if root.isKind("searches", {JArray}):
-    var highest = 0'i64
-    for n in root["searches"]:
-      var search = SavedSearch(id: n{"id"}.getBiggestInt, name: n{"name"}.getStr.strip(), words: n{"words"}.getStr.strip())
-      if search.name.len == 0 or search.words.len == 0: continue
-      if search.id <= highest: search.id = highest + 1   # added by hand: no id, or one already used
-      highest = search.id
-      prefs.searches.add search
+  for n in root.entries("collapsed"):
+    if n.kind == JInt: prefs.collapsed.add n.getBiggestInt
+  for n in root.entries("muted"):
+    if n.kind == JString and n.getStr.len > 0: prefs.muted.add n.getStr
+  for n in root.entries("alerts"):
+    if n.kind == JString: prefs.alerts.add n.getStr
+  root.takeSearches(prefs)
 
 proc fromJson*(root: JsonNode): Prefs =
   ## The settings a settings.json holds.

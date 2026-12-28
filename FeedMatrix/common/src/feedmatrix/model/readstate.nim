@@ -26,6 +26,17 @@ proc shiftFolders(feedFolder: int64, delta: int, crossesZero: var bool): seq[int
         parent = folder.parent
     folderId = parent
 
+proc countsFeed(row: NavRow, feedId: int64, chain: seq[int64]): bool =
+  ## Does the row's unread count include the feed?
+  ## Input:  row: a row of SOURCES; feedId: the feed; chain: its folder and those above it
+  ## Output: true: ALL, the feed itself, one of its folders, or FEATURED with the feed in it
+  case row.kind
+  of nkAll: true
+  of nkFeed: row.id == feedId
+  of nkFolder: row.id in chain
+  of nkFeatured: featured(feedId)
+  else: false
+
 proc shiftUnread(feedId: int64, delta: int) =
   ## One story of the feed was marked read / unread: the counts follow without reloading every feed (reloadCounts takes
   ## ~30 ms with 5000 feeds). Feed, the folders above it and ALL, in feedList / folderList and in the nav rows.
@@ -40,8 +51,7 @@ proc shiftUnread(feedId: int64, delta: int) =
       folderId = feed.folderId
   let chain = shiftFolders(folderId, delta, crossesZero)
   for row in nav.mitems:
-    if row.kind == nkAll or (row.kind == nkFeed and row.id == feedId) or (row.kind == nkFolder and row.id in chain) or
-       (row.kind == nkFeatured and featured(feedId)): row.unread += delta
+    if row.countsFeed(feedId, chain): row.unread += delta
   var alertsDone = false
   for row in nav.mitems:
     if row.kind == nkAlerts:

@@ -106,12 +106,11 @@ proc unprotectSecret*(stored: string): string =
   try:
     let decoded = decode(stored[SecretPrefix.len .. ^1])
     bytes = @(decoded.toOpenArrayByte(0, decoded.high))
-  except ValueError: return ""
-  if bytes.len == 0: return ""
-  var input = DATA_BLOB(cbData: DWORD(bytes.len), pbData: addr bytes[0])
-  var output: DATA_BLOB
-  if CryptUnprotectData(addr input, nil, nil, nil, nil, 0, addr output) == 0: return ""
-  takeBlob(output)
+  except ValueError: discard   # bytes stay empty
+  if bytes.len > 0:
+    var input = DATA_BLOB(cbData: DWORD(bytes.len), pbData: addr bytes[0])
+    var output: DATA_BLOB
+    if CryptUnprotectData(addr input, nil, nil, nil, nil, 0, addr output) != 0: result = takeBlob(output)
 
 const RunKey = r"Software\Microsoft\Windows\CurrentVersion\Run"   # per-user autostart entries
 

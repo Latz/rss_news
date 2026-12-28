@@ -234,6 +234,7 @@ proc chosenLook(withDisplayFont: bool): LookSettings =
     if gFontIndex[column] in 0 ..< gFonts.len: result.fonts[column].font = gFonts[gFontIndex[column]]
   if withDisplayFont and fromBuffer(gDisplayFont).strip().len > 0: result.fonts[colReading].font = fromBuffer(gDisplayFont).strip()
 
+# nimqc:ignore(param-count) reason="shared dialog API, callers name the optional parameters"
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
                    onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "",
                    appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[], onLog: proc () = nil, autostartName = "") =

@@ -66,6 +66,14 @@ else:
       chunk.setLen(int(got))
       if scanEvents(pending, chunk, afterId): discard SetEvent(s.event)
 
+  proc sendStream(request: HINTERNET, args: PushArgs, tls: bool): bool =
+    ## Sends the stream request; false unless the daemon answers 200 (401, 404 of an older daemon, ...: try again later).
+    discard WinHttpSetTimeouts(request, ConnectTimeoutMs, ConnectTimeoutMs, ConnectTimeoutMs, ReceiveTimeoutMs)
+    if args.insecure and tls:
+      var flags = IgnoreCertErrors
+      discard WinHttpSetOption(request, WINHTTP_OPTION_SECURITY_FLAGS, addr flags, DWORD(sizeof(flags)))
+    sendStreamRequest(request, args.token) and request.statusCode == 200
+
   proc streamOnce(s: ptr PushShared, session: HINTERNET, args: PushArgs, afterId: var int64): bool =
     ## One `GET /events` until it ends; true if the daemon accepted it (200).
     let target = parseUri(normalizeDaemonUrl(args.url))
@@ -78,25 +86,21 @@ else:
     let request = WinHttpOpenRequest(connection, newWideCString("GET"), newWideCString(path), LPCWSTR(nil),
                                      LPCWSTR(nil), nil, if tls: DWORD(WINHTTP_FLAG_SECURE) else: DWORD(0))
     if request == nil: return
+    var stopped = false
     withLock s.lock:
-      if s.stop.load:
-        discard WinHttpCloseHandle(request)
-        return
-      s.request = request
+      stopped = s.stop.load
+      if stopped: discard WinHttpCloseHandle(request)
+      else: s.request = request
     defer:
       withLock s.lock:
         if s.request != nil:
           discard WinHttpCloseHandle(s.request)
           s.request = nil
-    discard WinHttpSetTimeouts(request, ConnectTimeoutMs, ConnectTimeoutMs, ConnectTimeoutMs, ReceiveTimeoutMs)
-    if args.insecure and tls:
-      var flags = IgnoreCertErrors
-      discard WinHttpSetOption(request, WINHTTP_OPTION_SECURITY_FLAGS, addr flags, DWORD(sizeof(flags)))
-    if not sendStreamRequest(request, args.token): return
-    if request.statusCode != 200: return    # 401, 404 of an older daemon, ...: try again later
-    result = true
-    s.connected.store(true)
-    s.readEvents(request, afterId)
+    if not stopped:
+      result = sendStream(request, args, tls)
+      if result:
+        s.connected.store(true)
+        s.readEvents(request, afterId)
 
   proc pushMain(args: PushArgs) {.thread.} =
     let s = args.shared

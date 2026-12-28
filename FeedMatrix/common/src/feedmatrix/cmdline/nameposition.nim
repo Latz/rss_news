@@ -46,18 +46,18 @@ proc argumentCompletion(command, part: string, titles, folders: openArray[string
   ## Output: where the name starts in `part` (-1 = nothing to complete) and what it may be
   let longEnough = part.runeLen >= 3
   let oneWord = ' ' notin part
+  result = (-1, @[])
   case command
   of "mv", "ren", "del", "stats", "site", "alert":
-    if longEnough: return (0, @titles)
+    if longEnough: result = (0, @titles)
   of "go":   # feeds, folders and the categories
-    if longEnough: return (0, @titles & @folders & @(categoryNames()) & @Categories)   # `matches` drops the doubles
+    if longEnough: result = (0, @titles & @folders & @(categoryNames()) & @Categories)   # `matches` drops the doubles
   of "layout":
-    if oneWord: return (0, @Densities)
+    if oneWord: result = (0, @Densities)
   of "language":
-    if oneWord: return (0, languageChoices())
-  of "settings": return settingsCompletion(part)
+    if oneWord: result = (0, languageChoices())
+  of "settings": result = settingsCompletion(part)
   else: discard
-  (-1, @[])
 
 proc completing*(line: string, titles, folders: openArray[string]): Completion =
   ## Where in `line` the name being typed starts, and the names it is one of; at = -1: nothing to complete.

@@ -121,17 +121,19 @@ proc parseSourceKey*(key: string): (NavKind, int64) =
   ## Input:  key: what sourceKey made
   ## Output: kind and id, id 0 for the rows that have none
   result = (nkAll, 0'i64)
-  let parts = key.split(':')
-  if key == "starred": return (nkStar, 0'i64)
-  if key == "later": return (nkLater, 0'i64)
-  if key == "errors": return (nkErrors, 0'i64)
-  if key == "featured": return (nkFeatured, 0'i64)
-  if key == "searches": return (nkSearches, 0'i64)
-  if key == "alerts": return (nkAlerts, 0'i64)
-  if parts.len != 2 or parts[0] notin ["folder", "feed", "search"]: return
-  let kind = if parts[0] == "folder": nkFolder elif parts[0] == "feed": nkFeed else: nkSearch
-  try: result = (kind, int64(parseBiggestInt(parts[1])))
-  except ValueError: discard
+  case key
+  of "starred": result[0] = nkStar
+  of "later": result[0] = nkLater
+  of "errors": result[0] = nkErrors
+  of "featured": result[0] = nkFeatured
+  of "searches": result[0] = nkSearches
+  of "alerts": result[0] = nkAlerts
+  else:
+    let parts = key.split(':')
+    if parts.len == 2 and parts[0] in ["folder", "feed", "search"]:
+      let kind = if parts[0] == "folder": nkFolder elif parts[0] == "feed": nkFeed else: nkSearch
+      try: result = (kind, int64(parseBiggestInt(parts[1])))
+      except ValueError: discard
 
 proc snapRanks*() =
   ## The order of the feeds follows the ranks as of now; it stays until the next call (start, option switched).

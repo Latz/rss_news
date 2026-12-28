@@ -296,6 +296,7 @@ proc fillRoundedRect*(deviceContext: ComP, left, top, right, bottom, radius: flo
   slot(deviceContext, 19, proc(self: ComP, roundedRect: ptr RoundedRectF, brush: ComP) {.stdcall.})(
     deviceContext, addr roundedRect, brush)
 
+# nimqc:ignore(param-count) reason="ID2D1 DrawRoundedRectangle: edges, radius, brush, width"
 proc strokeRoundedRect*(deviceContext: ComP, left, top, right, bottom, radius: float32, brush: ComP,
                         width: float32 = 1) =
   ## ID2D1RenderTarget::DrawRoundedRectangle (slot 18). Outline centred on the

@@ -282,7 +282,9 @@ proc CoCreateInstance*(rclsid: REFCLSID, pUnkOuter: pointer, dwClsContext: DWORD
 
 proc ListView_GetItemRect*(list: HWND, item: int32, rect: ptr RECT, part: int32): BOOL =
   rect.left = part   # in: which part of the item (LVIR_BOUNDS); out: the rectangle
+  # nimqc:ignore(sink/cast) reason="Win32 takes the structure's address in lParam"
   BOOL SendMessageW(list, LVM_GETITEMRECT, WPARAM(item), cast[LPARAM](rect))
 
 proc ListView_HitTest*(list: HWND, hit: ptr LVHITTESTINFO): int32 =
+  # nimqc:ignore(sink/cast) reason="Win32 takes the structure's address in lParam"
   int32 SendMessageW(list, LVM_HITTEST, 0, cast[LPARAM](hit))

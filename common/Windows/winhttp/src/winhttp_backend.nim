@@ -243,6 +243,7 @@ proc readBody(requestHandle: HINTERNET, declaredLength, maxBodyBytes: int): stri
   if maxBodyBytes <= 0 and declaredLength >= 0 and result.len < declaredLength:
     raise newException(WinHttpError, "truncated response (" & $result.len & " of " & $declaredLength & " bytes)")
 
+# nimqc:ignore(param-count) reason="shared HTTP API, callers name the optional parameters"
 proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, etag: string = "",
                   lastModified: string = "", extraHeaders: seq[string] = @[],
                   reqBody: string = "", ignoreCertErrors = false,
@@ -308,11 +309,11 @@ proc isHttpsDowngrade*(fromUrl, toUrl: string): bool =
 proc redirectTarget(response: HttpResponse, currentUrl: string): string =
   ## Where a 3xx leads, "" when it is not followed.
   let location = response.headers.getOrDefault("location", "").strip()
-  if location.len == 0: return ""
-  try: result = $combine(parseUri(currentUrl), parseUri(location))
-  except CatchableError: return ""
-  if not result.toLowerAscii().startsWith("http"): return ""
-  if isHttpsDowngrade(currentUrl, result): return ""   # the 3xx is returned as is: never carry an https request on in clear text
+  if location.len > 0:
+    try: result = $combine(parseUri(currentUrl), parseUri(location))
+    except CatchableError: discard
+  # the 3xx is returned as is: never carry an https request on in clear text
+  if not result.toLowerAscii().startsWith("http") or isHttpsDowngrade(currentUrl, result): result = ""
 
 proc httpGet*(httpSession: HINTERNET, url: string, timeoutMs: int, etag: string = "",
               lastModified: string = "", maxBodyBytes = 0): HttpResponse =

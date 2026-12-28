@@ -76,10 +76,10 @@ proc headline(x, y: float32, title: string, room: int, color: Color, bold: bool)
   text(x, y, (if lines.len > 0: lines[0] else: ""), color, bold)
   if lines.len > 1: text(x, y + rh, lines[1 .. ^1].join(" ").fit(room), color, bold)
 
-proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX, room: int, now: int64) =
+proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX: int, now: int64) =
   ## Star, age, source and headline (one or two lines) of a story.
   ## Input:  x, y: the row's place; story: the story; lit: selected and focused; withSource: show the source column; titleX:
-  ##         column of the headline; room: characters of a headline line; now: unix time
+  ##         column of the headline; now: unix time; layoutTitleChars: characters of a headline line
   ## Output: the row drawn, without its background
   let age = max(0'i64, now - story.published)
   let heatColor = ageHeat(age)
@@ -92,7 +92,7 @@ proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX, ro
     text(x + cw * 8, y, story.feedTitle.fit(11), if story.read: lerp(sourceColor, colorDim, 0.6) else: sourceColor)
   let textColor = if lit: colorBright elif story.read: colorDim else: colorBright
   let bold = not story.read or lit
-  headline(x + cw * titleX.float32, y, story.title, room, textColor, bold)
+  headline(x + cw * titleX.float32, y, story.title, layoutTitleChars, textColor, bold)
 
 proc drawStories*(x, panelTop, width, height: float32) =
   ## Draws the STORIES pane.
@@ -106,8 +106,7 @@ proc drawStories*(x, panelTop, width, height: float32) =
   layoutListHeight = panelTop + height - layoutListY
   let withSource = showSource()
   let titleX = titleCol()
-  let room = max(1, int(width / cw) - titleX - 1)   # wrap() would loop on 0
-  layoutTitleChars = room
+  layoutTitleChars = max(1, int(width / cw) - titleX - 1)   # wrap() would loop on 0
   if not wrapHeadlines or layoutListRows == 0: layoutListRows = int(layoutListHeight / rh)   # wrapping: last frame's count serves the margin
   if not listFree: ensureVisible()
   let now = nowUnix()
@@ -120,9 +119,9 @@ proc drawStories*(x, panelTop, width, height: float32) =
     if y + rowHeight > layoutListY + layoutListHeight: break
     storyRowBack(x, y, width, rowHeight, storyIndex, visibleRow, storyIndex in marked)
     let lit = storyIndex == selectedStoryIndex and focus == pStories   # a selected row in an unfocused column shows its read state
-    storyRow(x, y, view[storyIndex], lit, withSource, titleX, room, now)
+    storyRow(x, y, view[storyIndex], lit, withSource, titleX, now)
     y += rowHeight
     inc visibleRow
   layoutListRows = max(visibleRow, int((layoutListY + layoutListHeight - y) / rh) + visibleRow)   # rows shown, plus empty room below the list end
   # always shown; total = len + rows lets the last headline scroll out over the top edge
-  scrollbar(x + width, layoutListY, layoutListHeight, layoutListRows, view.len + max(1, layoutListRows), firstVisibleStoryIndex, always = true)
+  scrollbar(x + width, layoutListY, layoutListHeight, layoutListRows, view.len + max(1, layoutListRows), firstVisibleStoryIndex, barAlways)

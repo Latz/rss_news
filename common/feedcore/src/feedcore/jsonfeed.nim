@@ -87,12 +87,9 @@ proc parseJsonFeedItems*(body: string): JsonFeedResult =
     root = parseJson(body)
   except CatchableError as err:
     return (false, "invalid JSON: " & err.msg.splitLines()[0], @[])
-  if root.kind != JObject:
-    return (false, "not a feed: JSON (not a JSON Feed)", @[])
-  let declaredVersion = root.stringField("version")
-  let itemsNode = root{"items"}
+  let itemsNode = if root.kind == JObject: root{"items"} else: nil
   if itemsNode == nil or itemsNode.kind != JArray or
-     (not declaredVersion.contains("jsonfeed.org") and root.stringField("title").len == 0):
+     (not root.stringField("version").contains("jsonfeed.org") and root.stringField("title").len == 0):
     return (false, "not a feed: JSON (not a JSON Feed)", @[])
 
   let feedTitle = sanitizeToPlainText(root.stringField("title"))

@@ -251,14 +251,13 @@ proc isHtmlDocument(body: string, contentStart: int): bool =
   ## is a document whose doctype or root element is "html". Looking only there keeps a feed whose
   ## comment or description merely mentions <html> from being rejected.
   var pos = contentStart
-  while true:
+  while pos >= 0:   # -1: a part of the prolog that is not closed
     pos = body.skipSpaces(pos)
-    if pos >= body.len or body[pos] != '<': return false
+    if pos >= body.len or body[pos] != '<': break
     let isDoctype = body.continuesWithLower("<!doctype", pos)
     if isDoctype and body.continuesWithLower("html", body.skipSpaces(pos + 9)): return true
     if not (isDoctype or body.continuesWith("<?", pos) or body.continuesWith("<!--", pos)): return body.isHtmlTagAt(pos)
     pos = body.prologPartEnd(pos)
-    if pos < 0: return false
 
 proc notAFeedReason*(body: string): string =
   ## "" if `body` may be a feed; otherwise why it is certainly none: empty, JSON, or an HTML page
@@ -329,29 +328,34 @@ proc parseAtomBody(root: XmlNode, maxItems, maxAgeSecs: int, keepHtml: bool): Fe
   except CatchableError as err:
     (@[], false, "Atom parse error: " & err.msg.splitLines()[0])
 
-proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): tuple[items: seq[FeedItem], ok: bool, error: string] =
-  var root: XmlNode
-  let jsonStart = contentStartOf(body)
-  if jsonStart < body.len and body[jsonStart] == '{':   # JSON Feed
-    let jsonFeed = parseJsonFeedItems(body[jsonStart .. ^1])
-    if not jsonFeed.ok: return (@[], false, jsonFeed.error)
-    let items = jsonFeed.items.withPublishedTime().withFeedPositions()
-    return (newestFirst(items, maxItems, maxAgeSecs), true, "")
-  let notFeed = notAFeedReason(body)
-  if notFeed.len > 0:
-    return (@[], false, notFeed)
+proc parseJsonBody(json: string, maxItems, maxAgeSecs: int): FeedBodyResult =
+  let jsonFeed = parseJsonFeedItems(json)
+  if not jsonFeed.ok: return (@[], false, jsonFeed.error)
+  let items = jsonFeed.items.withPublishedTime().withFeedPositions()
+  (newestFirst(items, maxItems, maxAgeSecs), true, "")
+
+proc xmlRootOf(body: string): tuple[root: XmlNode, error: string] =
+  ## The document's root element; nil with the reason if it is no XML.
   try:
     let repaired = if xmlNeedsRepair(body): preRepairXml(body) else: ""
     template xml: string = (if repaired.len > 0: repaired else: body)
     when not defined(stdxml):
-      root = parseXmlFast(xml)   # nil: not plain well-formed XML, the stdlib parser decides (and words the error)
-    if root == nil:
-      if xmlTooDeep(xml): return (@[], false, "invalid XML: nested too deeply")
-      root = parseXML(newStringStream(xml))
+      result.root = parseXmlFast(xml)   # nil: not plain well-formed XML, the stdlib parser decides (and words the error)
+    if result.root == nil:
+      if xmlTooDeep(xml): result.error = "invalid XML: nested too deeply"
+      else: result.root = parseXML(newStringStream(xml))
   except CatchableError as err:
-    return (@[], false, "invalid XML: " & err.msg.splitLines()[0])
+    result = (nil, "invalid XML: " & err.msg.splitLines()[0])
 
-  let channel = root.child("channel")
-  if channel != nil: return parseRssBody(root, channel, maxItems, maxAgeSecs, keepHtml)
-  if root.tag == "feed": return parseAtomBody(root, maxItems, maxAgeSecs, keepHtml)
-  return (@[], false, "unrecognized feed format (root: <" & root.tag & ">)")
+proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): tuple[items: seq[FeedItem], ok: bool, error: string] =
+  let contentStart = contentStartOf(body)
+  if contentStart < body.len and body[contentStart] == '{':   # JSON Feed
+    return parseJsonBody(body[contentStart .. ^1], maxItems, maxAgeSecs)
+  let notFeed = notAFeedReason(body)
+  if notFeed.len > 0:
+    return (@[], false, notFeed)
+  let (root, error) = xmlRootOf(body)
+  if root == nil: result = (@[], false, error)
+  elif root.child("channel") != nil: result = parseRssBody(root, root.child("channel"), maxItems, maxAgeSecs, keepHtml)
+  elif root.tag == "feed": result = parseAtomBody(root, maxItems, maxAgeSecs, keepHtml)
+  else: result = (@[], false, "unrecognized feed format (root: <" & root.tag & ">)")

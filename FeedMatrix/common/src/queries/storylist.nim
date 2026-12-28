@@ -28,6 +28,15 @@ proc rowsOf(st: PStmt): seq[StoryRow] =
                         author: st.colText(4), feedTitle: st.colText(5), read: st.colInt(6) != 0, starred: st.colInt(7) != 0,
                         later: st.colInt(8))
 
+proc orderClause(order: StoryOrder, laterOnly: bool): string =
+  ## The ORDER BY of a story list.
+  ## Input:  order: see StoryOrder; laterOnly: the read-later list
+  ## Output: the clause, with a trailing space
+  if order == soOldest: "ORDER BY s.published, s.id "
+  elif laterOnly and order == soDefault: "ORDER BY s.later, s.id "
+  else: "ORDER BY s.published DESC, s.id DESC "
+
+# nimqc:ignore(param-count) reason="optional filters, callers name the ones they use"
 proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
               folderId = 0'i64, laterOnly = false, failedOnly = false, feedIds: openArray[int64] = [], match = "",
               order = soDefault, alertsOnly = false): seq[StoryRow] =
@@ -43,17 +52,12 @@ proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, 
   if laterOnly: where.add "s.later > 0"
   if alertsOnly: where.add "s.id IN (SELECT story_id FROM alert_story)"
   if failedOnly: where.add "s.feed_id IN (SELECT id FROM feed WHERE error <> '')"
-  if feedIds.len > 0:   # numbers only: nothing to quote
-    var list: seq[string]
-    for id in feedIds: list.add $id
-    where.add "s.feed_id IN (" & list.join(",") & ")"
+  if feedIds.len > 0: where.add "s.feed_id IN (" & feedIds.join(",") & ")"   # numbers only: nothing to quote
   if match.len > 0: where.add "s.id IN (SELECT rowid FROM story_fts WHERE story_fts MATCH ?2)"
   if folderId != 0: where.add "s.feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
   let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
                       StoryColumns & (if where.len > 0: "WHERE " & where.join(" AND ") & " " else: "") &
-                      (if order == soOldest: "ORDER BY s.published, s.id "
-                       elif laterOnly and order == soDefault: "ORDER BY s.later, s.id "
-                       else: "ORDER BY s.published DESC, s.id DESC ") & "LIMIT ?4")
+                      orderClause(order, laterOnly) & "LIMIT ?4")
   defer: finalize(st)
   st.bindInt(1, feedId); st.bindInt(4, limit); st.bindInt(5, folderId)
   if match.len > 0: st.bindText(2, match)

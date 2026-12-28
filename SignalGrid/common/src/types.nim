@@ -40,12 +40,10 @@ proc fnv64*(text: string): uint64 =
 
 proc fit*(text: string, cols: int): string =
   ## Truncate to `cols` runes, appending an ellipsis when cut.
-  if cols <= 0: return ""
-  if text.len <= cols: return text       # bytes <= cols implies runes <= cols
-  let n = text.runeLen
-  if n <= cols: return text
-  if cols == 1: return "…"
-  result = text[0 ..< text.runeOffset(cols - 1)] & "…"
+  if cols <= 0: result = ""
+  elif text.len <= cols or text.runeLen <= cols: result = text   # bytes <= cols implies runes <= cols
+  elif cols == 1: result = "…"
+  else: result = text[0 ..< text.runeOffset(cols - 1)] & "…"
 
 proc wrap*(text: string, cols: int): seq[string] =
   var line = ""

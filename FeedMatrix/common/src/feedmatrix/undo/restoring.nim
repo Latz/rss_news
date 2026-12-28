@@ -8,17 +8,24 @@ import gettext_i18n
 
 useDomain "feedmatrix"
 
+proc feedRefusal(entry: UndoEntry): string =
+  ## Why a deleted feed cannot come back.
+  ## Input:  entry: the undo entry
+  ## Output: "" = it can
+  if entry.lost: result = tr("no longer restorable (too much data kept)")
+  elif scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) > 0: result = tr("its id is in use again")
+  else:
+    let urlTaken = database.prepare("SELECT count(*) FROM feed WHERE url = ?1")
+    urlTaken.bindText(1, entry.text)
+    if urlTaken.step() and urlTaken.colInt(0) > 0: result = tr("the feed was added again")
+    urlTaken.finalize()
+
 proc restoreFeed(entry: UndoEntry): string =
   ## Brings a deleted feed back with its stories.
   ## Input:  entry: the undo entry
   ## Output: "" = done, else why not
-  if entry.lost: return tr("no longer restorable (too much data kept)")
-  if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) > 0: return tr("its id is in use again")
-  let urlTaken = database.prepare("SELECT count(*) FROM feed WHERE url = ?1")
-  urlTaken.bindText(1, entry.text)
-  let taken = urlTaken.step() and urlTaken.colInt(0) > 0
-  urlTaken.finalize()
-  if taken: return tr("the feed was added again")
+  result = feedRefusal(entry)
+  if result.len > 0: return
   let serial = $entry.serial
   database.exec("BEGIN")
   try:
@@ -93,25 +100,23 @@ proc restoreEntry*(entry: UndoEntry): string =
   ## Takes the change back in the database; "" = done, else why it could not be (nothing is changed then).
   ## Input:  entry: the undo entry
   ## Output: as above; the lists are not reloaded here
+  if entry.kind in {ukRename, ukAddFeed, ukMove} and scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0:
+    return tr("the feed is gone")
   case entry.kind
   of ukRead:
     database.exec("BEGIN")
     for id in entry.ids: database.setRead(id, entry.flag)
     for (id, at) in entry.laters: database.setLater(id, at)
     database.exec("COMMIT")
-  of ukStar: return restoreStar(entry)
-  of ukLater: return restoreLater(entry)
+  of ukStar: result = restoreStar(entry)
+  of ukLater: result = restoreLater(entry)
   of ukRename:
-    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return tr("the feed is gone")
     let update = database.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")
     update.bindInt(1, entry.id); update.bindText(2, entry.text); discard update.step(); update.finalize()
-  of ukAddFeed:
-    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return tr("the feed is gone")
-    database.exec("DELETE FROM feed WHERE id = " & $entry.id)
-  of ukAddFolder: return removeAddedFolder(entry)
-  of ukDelFeed: return restoreFeed(entry)
-  of ukDelFolder: return restoreFolder(entry)
+  of ukAddFeed: database.exec("DELETE FROM feed WHERE id = " & $entry.id)
+  of ukAddFolder: result = removeAddedFolder(entry)
+  of ukDelFeed: result = restoreFeed(entry)
+  of ukDelFolder: result = restoreFolder(entry)
   of ukMove:
-    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return tr("the feed is gone")
     # a folder deleted since: the feed goes to the top level
     discard scalar("UPDATE feed SET folder_id = (SELECT id FROM folder WHERE id = ?2) WHERE id = ?1", entry.id, entry.folder)

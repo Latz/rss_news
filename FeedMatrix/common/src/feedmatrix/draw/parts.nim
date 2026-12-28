@@ -61,16 +61,18 @@ proc drawHeader*(width: float32) =
   elif feedStatus.len > 0: textR(width - cw, 0, feedStatus.fit(max(10, int((width - cw * 70) / cw))), colorDim)
   hline(0, rh - 1, width, colorLine)
 
-proc scrollbar*(x, top, listHeight: float32, rows, total, pos: int, always = false, wide = false) =
+type BarLook* = enum   # of a scrollbar: thin; wide and grabbable with a track; wide and shown even when everything fits
+  barThin, barWide, barAlways
+
+proc scrollbar*(x, top, listHeight: float32, rows, total, pos: int, look = barThin) =
   ## A thumb at the right edge `x` when `total` lines do not fit in `rows`; `pos` = first line shown.
-  ## `always`: a wide, grabbable bar with a track, shown even when everything fits.
-  ## Input:  x: right edge; top, listHeight: its place; rows: lines that fit; total: all lines; pos: first line shown; always,
-  ##         wide: how it is drawn
-  ## Output: the bar drawn, nothing when everything fits (without `always`)
-  if rows <= 0 or (total <= rows and not always): return
+  ## Input:  x: right edge; top, listHeight: its place; rows: lines that fit; total: all lines; pos: first line shown;
+  ##         look: see BarLook
+  ## Output: the bar drawn, nothing when everything fits (without barAlways)
+  if rows <= 0 or (total <= rows and look != barAlways): return
   let thumbHeight = max(8'f32, listHeight * rows.float32 / float32(max(total, rows)))
   let thumbY = top + (listHeight - thumbHeight) * pos.float32 / float32(max(1, total - rows))
-  if always or wide:
+  if look != barThin:
     fillRect(x - 8, top, 6, listHeight, colorDimmer.withA(0.15))
     fillRect(x - 8, thumbY, 6, thumbHeight, colorDimmer)
   else: fillRect(x - 3, thumbY, 2, thumbHeight, colorDimmer)

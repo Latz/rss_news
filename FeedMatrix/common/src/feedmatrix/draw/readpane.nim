@@ -64,4 +64,4 @@ proc drawRead*(x, panelTop, width, height: float32) =
     markBar(textX, y, lineIndex)
     readLine(textX, y, cols, readWrapped[lineIndex])
     y += rh
-  scrollbar(x + width, panelTop + rh * 1.5, layoutReadRows.float32 * rh, layoutReadRows, readWrapped.len, readFirstVisibleLine, wide = true)   # only when the text does not fit
+  scrollbar(x + width, panelTop + rh * 1.5, layoutReadRows.float32 * rh, layoutReadRows, readWrapped.len, readFirstVisibleLine, barWide)   # only when the text does not fit

@@ -31,15 +31,21 @@ proc appRender*() =
   growNearEnd()
   render()
 
+proc turnIcon() =
+  ## One icon frame while something is fetched, else the timer ends and the icon is still again.
+  ## Input:  none (refreshing, iconTurnUntil)
+  ## Output: the next icon frame, or IconTimer stopped
+  if refreshing or epochTime() < iconTurnUntil: nextIconFrame()
+  else:
+    killTimer(IconTimer)
+    resetIcon()
+
 proc appTimer*(timerId: int) =
   ## A window timer fired: does its work (icon frame, changed files, daemon, message, search, clock).
   ## Input:  timerId: one of the ...Timer constants
   ## Output: changes of the shared state, one-shot timers stopped, a repaint request (none for the icon)
   if timerId == IconTimer:
-    if refreshing or epochTime() < iconTurnUntil: nextIconFrame()
-    else:
-      killTimer(IconTimer)
-      resetIcon()
+    turnIcon()
     return                       # the window itself needs no repaint
   if timerId == FileTimer:
     killTimer(FileTimer)

@@ -250,12 +250,10 @@ proc engage*(backend: DaemonBackend, local: seq[FeedEntry]): string =
     let evName = reply{"notify_event"}.getStr()    # absent on an older daemon: polling only, as before
     if evName.len > 0: backend.notifyHandle = OpenEventW(SYNCHRONIZE, FALSE, evName)
   reply = backend.call(%*{"action": "list_feeds"})
+  if reply.isOk and reply{"feeds"}.len == 0 and enabledSpecs(local).len > 0:
+    reply = backend.call(%*{"action": "set_feeds", "feeds": enabledSpecs(local)})
+    if reply.isOk: reply = backend.call(%*{"action": "list_feeds"})
   if not reply.isOk: return friendlyError(reply)
-  if reply{"feeds"}.len == 0 and enabledSpecs(local).len > 0:
-    let setFeedsReply = backend.call(%*{"action": "set_feeds", "feeds": enabledSpecs(local)})
-    if not setFeedsReply.isOk: return friendlyError(setFeedsReply)
-    reply = backend.call(%*{"action": "list_feeds"})
-    if not reply.isOk: return friendlyError(reply)
   backend.feedInfo = parseFeedInfo(reply)
   backend.status = DaemonStatus()
   ""

@@ -143,14 +143,12 @@ proc onPaint(dialog: GlassDialog, hwnd: HWND) =
     dialog.later = nil
     closeNow(dialog)
     if action != nil: action()
-    return
-  if dialog.later != nil:
+  elif dialog.later != nil:
     let action = dialog.later
     dialog.later = nil
     action()
-    if dialog.closing:   # the action asked to close (OK after a blocking check): no later paint would do it
-      closeNow(dialog); return
-    requestFrames(dialog)
+    if dialog.closing: closeNow(dialog)   # the action asked to close (OK after a blocking check): no later paint would do it
+    else: requestFrames(dialog)
   elif dialog.framesLeft > 0:
     dec dialog.framesLeft
     discard InvalidateRect(hwnd, nil, FALSE)
@@ -239,6 +237,7 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
   of WM_DESTROY: dialog.onDestroy(hwnd)
   else: result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
+# nimqc:ignore(param-count) reason="shared dialog API, callers name the optional parameters"
 proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32, blocksOwner: bool,
                       draw: proc (dialog: GlassDialog), onClosed: proc () = nil,
                       atX = int32.low, atY = 0'i32, fontScale = 1.0'f32): GlassDialog =

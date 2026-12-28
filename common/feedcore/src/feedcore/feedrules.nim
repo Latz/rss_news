@@ -71,11 +71,11 @@ proc cleanFeedRows*(rows: seq[FeedRow]): seq[FeedRow] =
 proc feedCheckMessage*(status: string, texts = defaultFeedTexts()): string =
   ## The reader's message for the status `feedcore.checkFeed` reports when a feed is added ("" = fine).
   let statusText = status.strip()
-  if statusText == "OK": return ""
-  if statusText == "Not a valid feed": return texts.noValidFeed
-  if statusText == "Connection failed": return texts.noConnection
-  if statusText.len >= 3 and statusText[0 .. 2].allIt(it.isDigit):     # an HTTP status such as "404 Not Found"
+  if statusText == "OK": result = ""
+  elif statusText == "Not a valid feed": result = texts.noValidFeed
+  elif statusText == "Connection failed": result = texts.noConnection
+  elif statusText.len >= 3 and statusText[0 .. 2].allIt(it.isDigit):     # an HTTP status such as "404 Not Found"
     let httpStatusCode = statusText[0 .. 2]
-    return if httpStatusCode == "404": texts.notFound else: texts.serverAnswers.replace("{0}", httpStatusCode)
-  if statusText.len == 0: texts.couldNotCheck
-  else: texts.errorPrefix & statusText
+    result = if httpStatusCode == "404": texts.notFound else: texts.serverAnswers.replace("{0}", httpStatusCode)
+  elif statusText.len == 0: result = texts.couldNotCheck
+  else: result = texts.errorPrefix & statusText

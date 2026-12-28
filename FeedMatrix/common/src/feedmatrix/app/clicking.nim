@@ -80,13 +80,11 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
     clickPicker(mouseX, mouseY)
     return
   let hit = buttonAt(mouseX, mouseY)
-  if hit >= 0:
-    pressButton(buttons[hit].key)
-    return
-  if mouseY < layoutTopY + rh or (layoutBottomY > 0 and mouseY >= layoutBottomY): return   # top strip, button bars, status line
-  dragging = borderAt(mouseX)
-  if dragging != 0 or startBarDrag(mouseX, mouseY): return
-  if mouseX < layoutNavWidth: clickSources(mouseX, mouseY, double)
-  elif mouseX < layoutStoriesX + layoutStoriesWidth: clickStories(mouseX, mouseY, double)
-  elif layoutReadRows > 0: clickRead(mouseX, mouseY, double)
-  invalidate()
+  if hit >= 0: pressButton(buttons[hit].key)
+  elif mouseY >= layoutTopY + rh and (layoutBottomY <= 0 or mouseY < layoutBottomY):   # not the top strip, button bars, status line
+    dragging = borderAt(mouseX)
+    if dragging == 0 and not startBarDrag(mouseX, mouseY):
+      if mouseX < layoutNavWidth: clickSources(mouseX, mouseY, double)
+      elif mouseX < layoutStoriesX + layoutStoriesWidth: clickStories(mouseX, mouseY, double)
+      elif layoutReadRows > 0: clickRead(mouseX, mouseY, double)
+      invalidate()

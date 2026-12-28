@@ -30,13 +30,13 @@ proc queuePage*(storyIndex, priority: int) =
   let id = view[storyIndex].id
   if id in requested:
     queueText(hwnd, id, "", priority, onlyRaise = true)   # now selected / ahead: overtakes queued pages
-    return
-  if cachedPage(id).found: return
-  let storyContent = database.storyBody(id)
-  if storyContent.url.len == 0 or not wantsPage(storyContent.text, viewOf(view[storyIndex].feedId)): return
-  if storyIndex != selectedStoryIndex and storyContent.text.len >= FeedFullChars: return   # long feed text: its page (for the paragraphs) only once selected
-  requested.incl id
-  queueText(hwnd, id, storyContent.url, priority)
+  elif not cachedPage(id).found:
+    let storyContent = database.storyBody(id)
+    # long feed text: its page (for the paragraphs) only once selected
+    if storyContent.url.len > 0 and wantsPage(storyContent.text, viewOf(view[storyIndex].feedId)) and
+       (storyIndex == selectedStoryIndex or storyContent.text.len < FeedFullChars):
+      requested.incl id
+      queueText(hwnd, id, storyContent.url, priority)
 
 proc syncRead*() =
   ## The READ pane follows the selected story; shown in READ counts as read.
