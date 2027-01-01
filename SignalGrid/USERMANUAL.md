@@ -323,9 +323,9 @@ SignalGrid enthält eine optionale Schnittstelle zu modernen Sprachmodellen. Sta
 | `:ai on` / `:ai off` | KI-Bewertung aktivieren oder deaktivieren |
 | `:ai status` | Zeigt Anbieter, Modell, Endpunkt und evtl. Verbindungsprobleme |
 | `:ai key <Key>` | Hinterlegt den API-Schlüssel (wird in `feeds.txt` gespeichert) |
-| `:ai model <Name>` | Wählt das Modell (z. B. `gpt-4o-mini`, `claude-haiku-5-5`) |
+| `:ai model <Name>` | Wählt das Modell (z. B. `gpt-4o-mini`) |
 | `:ai url <URL>` | Ändert den Endpunkt (z. B. für lokale Server) |
-| `:ai api openai\|anthropic` | Schaltet das API-Format um |
+| `:ai api <Format>` | Schaltet das API-Format um (Standard: `openai`) |
 | `:ai min <1-10>` | Versteckt Meldungen mit KI-Score unter diesem Wert (z. B. `:ai min 6`) |
 | `:ai rerate` | Sendet die neueste Charge an Meldungen erneut zur Bewertung |
 
@@ -342,16 +342,7 @@ Die sicherste Methode zur Hinterlegung des API-Keys ist eine Umgebungsvariable �
 @aikeyenv OPENAI_API_KEY
 ```
 
-#### 2. Anthropic (Claude)
-```text
-@ai on
-@aiapi anthropic
-@aiurl https://api.anthropic.com/v1
-@aimodel claude-haiku-5-5
-@aikeyenv ANTHROPIC_API_KEY
-```
-
-#### 3. Lokales Ollama (Kostenlos & 100 % Privat)
+#### 2. Lokales Ollama (Kostenlos & 100 % Privat)
 Voraussetzung: Ollama läuft lokal (`ollama run llama3.1`).
 ```text
 @ai on
@@ -362,7 +353,7 @@ Voraussetzung: Ollama läuft lokal (`ollama run llama3.1`).
 @aijson object
 ```
 
-#### 4. Groq (Extrem schnell)
+#### 3. Groq (Extrem schnell)
 ```text
 @ai on
 @aiapi openai
@@ -372,7 +363,7 @@ Voraussetzung: Ollama läuft lokal (`ollama run llama3.1`).
 @aijson object
 ```
 
-#### 5. Google Gemini (über OpenAI-kompatiblen Endpunkt)
+#### 4. Google Gemini (über OpenAI-kompatiblen Endpunkt)
 ```text
 @ai on
 @aiapi openai

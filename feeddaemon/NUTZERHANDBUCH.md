@@ -134,7 +134,7 @@ Zur komfortablen Verwaltung existiert auf beiden Plattformen das Werkzeug `feedd
 
 `feeddaemonctl.exe` ist ein schlankes, natives Windows-Programm. Es benötigt selbst keine Administratorrechte; Aktionen, die höhere Privilegien erfordern (wie das Starten oder Konfigurieren des Dienstes), fordern die Rechte bei Bedarf punktuell per UAC an.
 
-![Steuerungsfenster Windows](Windows/README.md)
+[Steuerungsfenster Windows](Windows/README.md)
 
 #### Hauptbereiche des Fensters
 

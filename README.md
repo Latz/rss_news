@@ -17,6 +17,11 @@ The packages find each other through `--path` entries in the `.nim.cfg` files, s
 repository. Every package has its own `.nimble` with a `test` task (`nimble test`); the GUI tests need a Windows
 desktop session. See the README of each library for details.
 
+## Manuals
+
+The user manuals are in the [wiki](https://github.com/Latz/rss_news/wiki). It is a copy: edit the manuals here,
+get them into `main`, then run `python tools/wiki_sync.py`.
+
 ## History
 
 This repository was formed from two earlier ones. The first commit joins their histories:
