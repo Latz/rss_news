@@ -30,7 +30,7 @@ Ein zentraler, ressourcenschonender Hintergrunddienst für RSS- und Atom-Feeds a
    - [Kopplung (Pairing) zwischen Client und Server](#kopplung-pairing-zwischen-client-und-server)
    - [Manuelle Token-Verwaltung & Monitor-Token](#manuelle-token-verwaltung--monitor-token)
 7. [Zusammenarbeit mit Desktop-Anwendungen](#7-zusammenarbeit-mit-desktop-anwendungen)
-   - [Kompatible Programme (Newsboard, EchoChamber u. a.)](#kompatible-programme-newsboard-echochamber-u-a)
+   - [Kompatible Programme (Newsboard, EchoChamber u. a.)](#kompatible-programme)
    - [Automatischer Fallback](#automatischer-fallback)
    - [Auslieferungsmodi: Pull, File-Sink und Push](#auslieferungsmodi-pull-file-sink-und-push)
 8. [Abrufverhalten, Server-Höflichkeit & Selbstheilung](#8-abrufverhalten-server-höflichkeit--selbstheilung)
